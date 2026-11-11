@@ -1,0 +1,56 @@
+name: mcp-ch01-travel
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: wayfarer
+      POSTGRES_USER: wayfarer
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run the credential setup in README first}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wayfarer -d wayfarer"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  backend:
+    build: ./backend
+    ports:
+      - "127.0.0.1:8001:8001"
+    environment:
+      DATABASE_URL: postgresql://wayfarer:${POSTGRES_PASSWORD}@postgres:5432/wayfarer
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    init: true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/api/v1/health',timeout=3).read()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
+  frontend:
+    build: ./frontend
+    environment:
+      API_PROXY_TARGET: http://backend:8001
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      backend:
+        condition: service_healthy
+    init: true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+volumes:
+  postgres-data:
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${TRAVEL_SUBNET:-10.253.44.0/24}
